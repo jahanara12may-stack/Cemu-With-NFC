@@ -4,6 +4,11 @@ import android.annotation.SuppressLint
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import info.cemu.cemu.nativeinterface.NativeNfc
+import java.io.File
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +92,25 @@ fun EmulationScreen(
     var showQuitConfirmationDialog by remember { mutableStateOf(false) }
     var inputOverlayInputMode by rememberSaveable { mutableStateOf(DEFAULT) }
     var showEmulatedUSBDevices by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val nfcFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val tagFile = File(context.cacheDir, "nfc_tag.bin")
+        val copied = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tagFile.outputStream().use { output -> input.copyTo(output) }
+            } != null
+        }.getOrDefault(false)
+        val error = if (copied) NativeNfc.touchTagFromFile(tagFile.absolutePath) else NativeNfc.ERROR_NO_ACCESS
+        snackbarHostState.showMessage(
+            scope,
+            when (error) {
+                NativeNfc.ERROR_NONE -> tr("NFC tag scanned")
+                NativeNfc.ERROR_INVALID_FILE_FORMAT -> tr("Not a valid NFC file")
+                else -> tr("Failed to open NFC file")
+            }
+        )
+    }
 
     val emulationError by viewModel.emulationError.collectAsState()
     val isEmulationInitialized by viewModel.isEmulationInitialized.collectAsState()
@@ -170,6 +194,10 @@ fun EmulationScreen(
                         },
                         onShowEmulatedUSBDevices = {
                             showEmulatedUSBDevices = true
+                            closeDrawer()
+                        },
+                        onScanNfcTag = {
+                            nfcFilePicker.launch(arrayOf("*/*"))
                             closeDrawer()
                         },
                     )
@@ -287,6 +315,7 @@ private fun EmulationSideMenuContent(
     sideMenuState: SideMenuState,
     updateState: (SideMenuState) -> Unit,
     onShowEmulatedUSBDevices: () -> Unit,
+    onScanNfcTag: () -> Unit,
     onEditInputOverlay: () -> Unit,
     onResetInputOverlay: () -> Unit,
     onQuit: () -> Unit,
@@ -312,6 +341,11 @@ private fun EmulationSideMenuContent(
     TextButtonItem(
         label = tr("Emulated USB Devices"),
         onClick = onShowEmulatedUSBDevices,
+    )
+
+    TextButtonItem(
+        label = tr("Scan NFC tag (amiibo)"),
+        onClick = onScanNfcTag,
     )
 
     CheckboxItem(
